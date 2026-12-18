@@ -1,0 +1,1131 @@
+{
+  "name": "Payment Pre-Expiry Reconciliation Guard — End-to-End (Creator Hub)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Payment Pre-Expiry Reconciliation Guard (End-to-End)\n\n### How it works\nThis end-to-end template prevents scheduled expiry jobs from cancelling orders that customers already paid when payment webhooks fail or arrive late. On a 15-minute schedule, it reads rows from the native n8n Data Table (`pending_orders`), skips finalized orders (`PAID`, `PAID_RESCUED`, `EXPIRED`, `ALERT_MISMATCH`) and orders inside the cooldown or `Retry-After` window using visual If nodes, and queries the payment gateway with native Retry On Fail disabled, Full Response enabled, and Continue Error Output active. A single Code node validates exact `order_id`, `invoice_id`, currency, and integer cents, computes a deterministic `reconciliation_key`, and classifies open or held orders into four paths: `RESCUE_PAID` (updates Data Table + Slack alert), `SAFE_TO_EXPIRE` (marks EXPIRED), `ALERT_MISMATCH` (flags row + Gmail alert), or `HOLD_UNCONFIRMED` (never cancels on 429, 5xx, or timeout).\n\n### Setup\n1. Import this workflow and click **Test workflow** on `Run Demo Check (Manual Trigger)`. The demo branch automatically creates `pending_orders` (`createIfNotExists: true`) and runs a self-contained test against `postman-echo.com` with zero credentials or external scripts.\n2. Both `Notify Rescued Payment` (Slack) and `Send Mismatch Alert` (Gmail) use `continueRegularOutput`, so the workflow completes cleanly before you attach credentials.\n3. For production, attach native n8n credentials on `Query Payment Gateway`, `Notify Rescued Payment`, and `Send Mismatch Alert`, update `Config & Defaults` (`alert_email`, `slack_channel`, `cooldown_minutes`), and activate the 15-minute schedule.\n\n### Customization\nAdjust the schedule interval, cooldown window, or gateway payload mapping in `Evaluate Payment Integrity`. On large tables, add a status filter directly in `Fetch Expiring Orders` to query only open or held orders. Replace Slack or Gmail with your preferred alerting channel without changing the state machine.",
+        "height": 640,
+        "width": 460,
+        "color": 1
+      },
+      "id": "sticky-main-yellow",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 1. Dual Entry (Production + 1-Click Demo)\nSchedule reads `pending_orders` every 15 min. Manual Demo auto-creates `pending_orders` and injects a `postman-echo.com` order.",
+        "height": 420,
+        "width": 720,
+        "color": 7
+      },
+      "id": "sticky-block-entry",
+      "name": "Sticky Note — 1. Dual Entry",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        80,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 2. Config & Visual Pre-Checks\nCentralizes defaults with zero `$env` variables. `Is Order Already Finalized?` routes terminal states to `Skip Finalized Order`, and `Is Cooldown Active?` honors cooldown and `Retry-After`.",
+        "height": 440,
+        "width": 720,
+        "color": 7
+      },
+      "id": "sticky-block-prechecks",
+      "name": "Sticky Note — 2. Config & Pre-Checks",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        840,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 3. Active Gateway Query\nNative Retry On Fail is OFF. Full Response captures status and Retry-After; error output normalizes timeouts to statusCode 0.",
+        "height": 420,
+        "width": 480,
+        "color": 7
+      },
+      "id": "sticky-block-gateway",
+      "name": "Sticky Note — 3. Gateway Query",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1600,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 4. Financial Integrity Engine\nSingle Code node validates order, invoice, currency, and integer cents, outputting flat primitives for Data Table persistence.",
+        "height": 340,
+        "width": 320,
+        "color": 7
+      },
+      "id": "sticky-block-engine",
+      "name": "Sticky Note — 4. Integrity Engine",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2120,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 5. Decision Routing & Actions\nSwitch routes into four distinct Data Table upserts plus non-blocking Slack and Gmail alerts (`continueRegularOutput`).",
+        "height": 680,
+        "width": 760,
+        "color": 7
+      },
+      "id": "sticky-block-actions",
+      "name": "Sticky Note — 5. Decision & Actions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2480,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "node-schedule-trigger",
+      "name": "Every 15 Min (Schedule Trigger)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        140,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_orders"
+        },
+        "returnAll": true
+      },
+      "id": "node-fetch-orders",
+      "name": "Fetch Expiring Orders",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        380,
+        -40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "node-manual-demo",
+      "name": "Run Demo Check (Manual Trigger)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        140,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "pending_orders",
+        "columns": {
+          "column": [
+            {
+              "name": "order_id",
+              "type": "string"
+            },
+            {
+              "name": "invoice_id",
+              "type": "string"
+            },
+            {
+              "name": "expected_amount",
+              "type": "number"
+            },
+            {
+              "name": "expected_currency",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "last_checked_at",
+              "type": "string"
+            },
+            {
+              "name": "provider_status_url",
+              "type": "string"
+            },
+            {
+              "name": "reconciliation_key",
+              "type": "string"
+            },
+            {
+              "name": "retry_after_seconds",
+              "type": "number"
+            },
+            {
+              "name": "decision_reason",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "node-ensure-table",
+      "name": "Ensure pending_orders Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        380,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "demo-order-id",
+              "name": "order_id",
+              "value": "ORD-DEMO-001",
+              "type": "string"
+            },
+            {
+              "id": "demo-invoice-id",
+              "name": "invoice_id",
+              "value": "INV-DEMO-001",
+              "type": "string"
+            },
+            {
+              "id": "demo-expected-amount",
+              "name": "expected_amount",
+              "value": 150,
+              "type": "number"
+            },
+            {
+              "id": "demo-expected-currency",
+              "name": "expected_currency",
+              "value": "USD",
+              "type": "string"
+            },
+            {
+              "id": "demo-status",
+              "name": "status",
+              "value": "pending_expiry",
+              "type": "string"
+            },
+            {
+              "id": "demo-last-checked",
+              "name": "last_checked_at",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "demo-provider-url",
+              "name": "provider_status_url",
+              "value": "https://postman-echo.com/get?status=paid&amount=150&currency=USD&order_id=ORD-DEMO-001&invoice_id=INV-DEMO-001",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "node-demo-fixture",
+      "name": "Load Demo Order Fixture",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        600,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-cooldown-minutes",
+              "name": "cooldown_minutes",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "cfg-request-timeout",
+              "name": "request_timeout_ms",
+              "value": 5000,
+              "type": "number"
+            },
+            {
+              "id": "cfg-alert-email",
+              "name": "alert_email",
+              "value": "YOUR_ALERT_EMAIL",
+              "type": "string"
+            },
+            {
+              "id": "cfg-slack-channel",
+              "name": "slack_channel",
+              "value": "#payment-alerts",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "node-config-defaults",
+      "name": "Config & Defaults",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        880,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-status-paid",
+              "leftValue": "={{ String($json.status || '').trim().toUpperCase() }}",
+              "rightValue": "PAID",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-status-paid-rescued",
+              "leftValue": "={{ String($json.status || '').trim().toUpperCase() }}",
+              "rightValue": "PAID_RESCUED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-status-expired",
+              "leftValue": "={{ String($json.status || '').trim().toUpperCase() }}",
+              "rightValue": "EXPIRED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-status-alert-mismatch",
+              "leftValue": "={{ String($json.status || '').trim().toUpperCase() }}",
+              "rightValue": "ALERT_MISMATCH",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "node-if-paid",
+      "name": "Is Order Already Finalized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "node-skip-paid",
+      "name": "Skip Finalized Order",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-cooldown-active",
+              "leftValue": "={{ Boolean($json.last_checked_at) && !Number.isNaN(Date.parse($json.last_checked_at)) && ((Date.now() - Date.parse($json.last_checked_at)) / 60000) >= 0 && ((Date.now() - Date.parse($json.last_checked_at)) / 60000) < Math.max(typeof $json.cooldown_minutes === 'number' && Number.isFinite($json.cooldown_minutes) ? Math.max(0, $json.cooldown_minutes) : (Number($json.cooldown_minutes) || 30), Math.max(0, Number($json.retry_after_seconds) || 0) / 60) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-cooldown",
+      "name": "Is Cooldown Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "node-skip-cooldown",
+      "name": "Skip Cooldown Lock",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.provider_status_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": "={{ Number($json.request_timeout_ms || 5000) }}"
+        }
+      },
+      "id": "node-http-gateway",
+      "name": "Query Payment Gateway",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1640,
+        80
+      ],
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "err-status-code",
+              "name": "statusCode",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "err-headers",
+              "name": "headers",
+              "value": "={{ {} }}",
+              "type": "object"
+            },
+            {
+              "id": "err-body",
+              "name": "body",
+              "value": "={{ {} }}",
+              "type": "object"
+            },
+            {
+              "id": "err-network-flag",
+              "name": "network_error",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "err-message",
+              "name": "error_message",
+              "value": "={{ String($json.error?.message || $json.message || 'Network or timeout error while querying payment gateway') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "node-normalize-timeout",
+      "name": "Normalize Network Timeout",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1880,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const resp = $json;\nlet ctx;\ntry { ctx = $('Config & Defaults').item?.json; } catch (_) {}\nif (!ctx) ctx = $('Config & Defaults').last().json;\n\nconst orderId = String(ctx.order_id || '').trim();\nconst invoiceId = String(ctx.invoice_id || '').trim();\nconst expectedAmountNum = Number(ctx.expected_amount);\nconst expectedAmountValid = Number.isFinite(expectedAmountNum) && expectedAmountNum >= 0;\nconst expectedAmountCents = expectedAmountValid ? Math.round(expectedAmountNum * 100) : null;\nconst expectedCurrency = String(ctx.expected_currency || 'USD').trim().toUpperCase();\nconst providerStatusUrl = String(ctx.provider_status_url || '').trim();\nconst checkedAt = new Date().toISOString();\n\nconst reconciliationKey = `recon:${orderId}:${invoiceId}:${expectedAmountCents ?? 'invalid'}:${expectedCurrency}`;\n\nconst statusCode = Number(resp.statusCode ?? 0);\nconst respHeaders = (resp.headers && typeof resp.headers === 'object') ? resp.headers : {};\nconst isNetworkError = Boolean(resp.network_error) || statusCode === 0;\n\nfunction parseRetryAfterSeconds(headersObj) {\n  const key = Object.keys(headersObj).find((k) => k.toLowerCase() === 'retry-after');\n  if (!key) return 0;\n  const raw = String(headersObj[key] || '').trim();\n  if (!raw) return 0;\n  const asSeconds = Number(raw);\n  if (Number.isFinite(asSeconds) && asSeconds >= 0) {\n    return Math.round(asSeconds);\n  }\n  const asDate = Date.parse(raw);\n  if (!Number.isNaN(asDate)) {\n    return Math.max(0, Math.ceil((asDate - Date.now()) / 1000));\n  }\n  return 0;\n}\n\nfunction unwrapPayload(rawBody) {\n  let parsed = rawBody;\n  if (typeof rawBody === 'string') {\n    try {\n      parsed = JSON.parse(rawBody);\n    } catch (_) {\n      return {};\n    }\n  }\n  if (!parsed || typeof parsed !== 'object') return {};\n  if (\n    parsed.args &&\n    typeof parsed.args === 'object' &&\n    (parsed.args.status !== undefined || parsed.args.order_id !== undefined || parsed.args.invoice_id !== undefined)\n  ) {\n    return parsed.args;\n  }\n  if (parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)) {\n    return parsed.data;\n  }\n  return parsed;\n}\n\nconst retryAfterSeconds = parseRetryAfterSeconds(respHeaders);\nconst payload = unwrapPayload(resp.body);\n\nconst providerStatus = String(payload.status || payload.payment_status || '').trim().toLowerCase();\nconst providerOrderId = String(payload.order_id ?? payload.metadata?.order_id ?? '').trim();\nconst providerInvoiceId = String(payload.invoice_id ?? payload.invoice ?? '').trim();\nconst providerAmountRaw = (payload.amount !== undefined && payload.amount !== null && payload.amount !== '')\n  ? Number(payload.amount)\n  : NaN;\nconst providerAmountValid = Number.isFinite(providerAmountRaw);\nconst providerAmountCents = providerAmountValid ? Math.round(providerAmountRaw * 100) : null;\nconst providerCurrency = String(payload.currency || '').trim().toUpperCase();\n\nconst PAID_STATUSES = ['paid', 'succeeded', 'captured', 'settled'];\nconst UNPAID_STATUSES = ['unpaid', 'expired', 'canceled', 'cancelled', 'failed', 'open', 'not_found'];\n\nlet decision = 'HOLD_UNCONFIRMED';\nlet safeToExpire = false;\nlet shouldCredit = false;\nlet requiresManualReview = true;\nlet decisionReason = '';\nconst mismatches = [];\n\nif (isNetworkError || statusCode === 0) {\n  decision = 'HOLD_UNCONFIRMED';\n  decisionReason = String(resp.error_message || 'Gateway timeout or network error; holding order without cancellation.');\n} else if (statusCode === 429 || statusCode >= 500 || statusCode === 401 || statusCode === 403 || statusCode === 408) {\n  decision = 'HOLD_UNCONFIRMED';\n  decisionReason = `Gateway returned HTTP ${statusCode}; holding order without cancellation.`;\n} else if (statusCode === 404) {\n  const errText = String(payload.error || payload.code || '').toLowerCase();\n  if (providerStatus === 'not_found' || errText.includes('not_found') || errText.includes('not found')) {\n    decision = 'SAFE_TO_EXPIRE';\n    safeToExpire = true;\n    shouldCredit = false;\n    requiresManualReview = false;\n    decisionReason = 'Gateway explicitly confirmed HTTP 404 not_found; order is safe to expire.';\n  } else {\n    decision = 'HOLD_UNCONFIRMED';\n    decisionReason = 'Gateway returned ambiguous HTTP 404 without explicit not_found confirmation; holding order.';\n  }\n} else if (statusCode >= 200 && statusCode < 300) {\n  const orderMatch = !orderId || (providerOrderId !== '' && providerOrderId === orderId);\n  const invoiceMatch = !invoiceId || (providerInvoiceId !== '' && providerInvoiceId === invoiceId);\n  const amountMatch = expectedAmountCents !== null && providerAmountCents !== null && providerAmountCents === expectedAmountCents;\n  const currencyMatch = expectedCurrency !== '' && providerCurrency !== '' && providerCurrency === expectedCurrency;\n\n  if (!orderMatch) {\n    mismatches.push(`order_id: expected=${orderId}, got=${providerOrderId || 'missing'}`);\n  }\n  if (!invoiceMatch) {\n    mismatches.push(`invoice_id: expected=${invoiceId}, got=${providerInvoiceId || 'missing'}`);\n  }\n  if (!amountMatch) {\n    mismatches.push(`amount_cents: expected=${expectedAmountCents}, got=${providerAmountCents ?? 'invalid'}`);\n  }\n  if (!currencyMatch) {\n    mismatches.push(`currency: expected=${expectedCurrency}, got=${providerCurrency || 'missing'}`);\n  }\n\n  if (PAID_STATUSES.includes(providerStatus)) {\n    if (mismatches.length === 0) {\n      decision = 'RESCUE_PAID';\n      safeToExpire = false;\n      shouldCredit = true;\n      requiresManualReview = false;\n      decisionReason = `Gateway confirmed '${providerStatus}' with exact order/invoice/amount/currency match.`;\n    } else {\n      decision = 'ALERT_MISMATCH';\n      safeToExpire = false;\n      shouldCredit = false;\n      requiresManualReview = true;\n      decisionReason = `Gateway reported '${providerStatus}' but strict integrity validation failed: ${mismatches.join('; ')}`;\n    }\n  } else if (UNPAID_STATUSES.includes(providerStatus)) {\n    if (orderMatch && invoiceMatch) {\n      decision = 'SAFE_TO_EXPIRE';\n      safeToExpire = true;\n      shouldCredit = false;\n      requiresManualReview = false;\n      decisionReason = `Gateway confirmed '${providerStatus}' for matching order reference; safe to expire.`;\n    } else {\n      decision = 'ALERT_MISMATCH';\n      safeToExpire = false;\n      shouldCredit = false;\n      requiresManualReview = true;\n      decisionReason = `Gateway reported '${providerStatus}' but order/invoice reference did not match: ${mismatches.join('; ')}`;\n    }\n  } else {\n    decision = 'HOLD_UNCONFIRMED';\n    safeToExpire = false;\n    shouldCredit = false;\n    requiresManualReview = true;\n    decisionReason = `Gateway returned ambiguous or pending status '${providerStatus || 'empty'}'; holding order without cancellation.`;\n  }\n} else {\n  decision = 'HOLD_UNCONFIRMED';\n  decisionReason = `Unexpected HTTP ${statusCode} from payment gateway; holding order for safety.`;\n}\n\nreturn {\n  json: {\n    order_id: orderId,\n    invoice_id: invoiceId,\n    expected_amount: expectedAmountValid ? expectedAmountNum : 0,\n    expected_currency: expectedCurrency,\n    provider_status_url: providerStatusUrl,\n    decision,\n    safe_to_expire: safeToExpire,\n    should_credit: shouldCredit,\n    requires_manual_review: requiresManualReview,\n    reconciliation_key: reconciliationKey,\n    http_status_code: statusCode,\n    retry_after_seconds: retryAfterSeconds,\n    provider_status: providerStatus || '',\n    provider_amount_cents: providerAmountCents ?? -1,\n    expected_amount_cents: expectedAmountCents ?? -1,\n    provider_currency: providerCurrency || '',\n    decision_reason: decisionReason,\n    last_checked_at: checkedAt,\n  },\n};"
+      },
+      "id": "node-evaluate-integrity",
+      "name": "Evaluate Payment Integrity",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2180,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-rescue-paid",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "RESCUE_PAID",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "RESCUE_PAID"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-safe-to-expire",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "SAFE_TO_EXPIRE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SAFE_TO_EXPIRE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-alert-mismatch",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "ALERT_MISMATCH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ALERT_MISMATCH"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-hold-unconfirmed",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "HOLD_UNCONFIRMED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "HOLD_UNCONFIRMED"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "node-route-decision",
+      "name": "Route Reconciliation Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2520,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_orders"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.order_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "expected_amount": "={{ $json.expected_amount }}",
+            "expected_currency": "={{ $json.expected_currency }}",
+            "status": "PAID_RESCUED",
+            "last_checked_at": "={{ $json.last_checked_at }}",
+            "provider_status_url": "={{ $json.provider_status_url }}",
+            "reconciliation_key": "={{ $json.reconciliation_key }}",
+            "retry_after_seconds": "={{ $json.retry_after_seconds }}",
+            "decision_reason": "={{ $json.decision_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "order_id", "displayName": "order_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "invoice_id", "displayName": "invoice_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "expected_amount", "displayName": "expected_amount", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "expected_currency", "displayName": "expected_currency", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "status", "displayName": "status", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "last_checked_at", "displayName": "last_checked_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "provider_status_url", "displayName": "provider_status_url", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "reconciliation_key", "displayName": "reconciliation_key", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "retry_after_seconds", "displayName": "retry_after_seconds", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "decision_reason", "displayName": "decision_reason", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "node-dt-rescue",
+      "name": "Mark Order PAID_RESCUED",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2780,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Config & Defaults').first().json.slack_channel }}"
+        },
+        "text": "={{ 'Payment Rescued — Order ' + $json.order_id + ' (' + $json.invoice_id + ') confirmed PAID for ' + $json.expected_amount + ' ' + $json.expected_currency + '. Key: ' + $json.reconciliation_key }}",
+        "otherOptions": {}
+      },
+      "id": "node-slack-rescued",
+      "name": "Notify Rescued Payment",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        3020,
+        -120
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_orders"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.order_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "expected_amount": "={{ $json.expected_amount }}",
+            "expected_currency": "={{ $json.expected_currency }}",
+            "status": "EXPIRED",
+            "last_checked_at": "={{ $json.last_checked_at }}",
+            "provider_status_url": "={{ $json.provider_status_url }}",
+            "reconciliation_key": "={{ $json.reconciliation_key }}",
+            "retry_after_seconds": "={{ $json.retry_after_seconds }}",
+            "decision_reason": "={{ $json.decision_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "order_id", "displayName": "order_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "invoice_id", "displayName": "invoice_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "expected_amount", "displayName": "expected_amount", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "expected_currency", "displayName": "expected_currency", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "status", "displayName": "status", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "last_checked_at", "displayName": "last_checked_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "provider_status_url", "displayName": "provider_status_url", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "reconciliation_key", "displayName": "reconciliation_key", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "retry_after_seconds", "displayName": "retry_after_seconds", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "decision_reason", "displayName": "decision_reason", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "node-dt-expired",
+      "name": "Mark Order EXPIRED",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2780,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_orders"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.order_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "expected_amount": "={{ $json.expected_amount }}",
+            "expected_currency": "={{ $json.expected_currency }}",
+            "status": "ALERT_MISMATCH",
+            "last_checked_at": "={{ $json.last_checked_at }}",
+            "provider_status_url": "={{ $json.provider_status_url }}",
+            "reconciliation_key": "={{ $json.reconciliation_key }}",
+            "retry_after_seconds": "={{ $json.retry_after_seconds }}",
+            "decision_reason": "={{ $json.decision_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "order_id", "displayName": "order_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "invoice_id", "displayName": "invoice_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "expected_amount", "displayName": "expected_amount", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "expected_currency", "displayName": "expected_currency", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "status", "displayName": "status", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "last_checked_at", "displayName": "last_checked_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "provider_status_url", "displayName": "provider_status_url", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "reconciliation_key", "displayName": "reconciliation_key", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "retry_after_seconds", "displayName": "retry_after_seconds", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "decision_reason", "displayName": "decision_reason", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "node-dt-mismatch",
+      "name": "Flag Amount/Currency Mismatch",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2780,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config & Defaults').first().json.alert_email }}",
+        "subject": "={{ '[ALERT_MISMATCH] Payment reconciliation discrepancy for ' + $json.order_id }}",
+        "emailType": "text",
+        "message": "={{ 'Order ' + $json.order_id + ' (' + $json.invoice_id + ') failed strict reconciliation validation.\\nReason: ' + $json.decision_reason + '\\nKey: ' + $json.reconciliation_key }}",
+        "options": {}
+      },
+      "id": "node-gmail-mismatch",
+      "name": "Send Mismatch Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3020,
+        200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_orders"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.order_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "expected_amount": "={{ $json.expected_amount }}",
+            "expected_currency": "={{ $json.expected_currency }}",
+            "status": "HOLD_UNCONFIRMED",
+            "last_checked_at": "={{ $json.last_checked_at }}",
+            "provider_status_url": "={{ $json.provider_status_url }}",
+            "reconciliation_key": "={{ $json.reconciliation_key }}",
+            "retry_after_seconds": "={{ $json.retry_after_seconds }}",
+            "decision_reason": "={{ $json.decision_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "order_id", "displayName": "order_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "invoice_id", "displayName": "invoice_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "expected_amount", "displayName": "expected_amount", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "expected_currency", "displayName": "expected_currency", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "status", "displayName": "status", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "last_checked_at", "displayName": "last_checked_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "provider_status_url", "displayName": "provider_status_url", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "reconciliation_key", "displayName": "reconciliation_key", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "retry_after_seconds", "displayName": "retry_after_seconds", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "decision_reason", "displayName": "decision_reason", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "node-dt-hold",
+      "name": "Save Hold & Cooldown Timestamp",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2780,
+        360
+      ]
+    }
+  ],
+  "connections": {
+    "Every 15 Min (Schedule Trigger)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Expiring Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Expiring Orders": {
+      "main": [
+        [
+          {
+            "node": "Config & Defaults",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Demo Check (Manual Trigger)": {
+      "main": [
+        [
+          {
+            "node": "Ensure pending_orders Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure pending_orders Table": {
+      "main": [
+        [
+          {
+            "node": "Load Demo Order Fixture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Demo Order Fixture": {
+      "main": [
+        [
+          {
+            "node": "Config & Defaults",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config & Defaults": {
+      "main": [
+        [
+          {
+            "node": "Is Order Already Finalized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Order Already Finalized?": {
+      "main": [
+        [
+          {
+            "node": "Skip Finalized Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Cooldown Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Cooldown Active?": {
+      "main": [
+        [
+          {
+            "node": "Skip Cooldown Lock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Query Payment Gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Payment Gateway": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Payment Integrity",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Network Timeout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Network Timeout": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Payment Integrity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Payment Integrity": {
+      "main": [
+        [
+          {
+            "node": "Route Reconciliation Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Reconciliation Decision": {
+      "main": [
+        [
+          {
+            "node": "Mark Order PAID_RESCUED",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Order EXPIRED",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag Amount/Currency Mismatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Hold & Cooldown Timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Hold & Cooldown Timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Order PAID_RESCUED": {
+      "main": [
+        [
+          {
+            "node": "Notify Rescued Payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag Amount/Currency Mismatch": {
+      "main": [
+        [
+          {
+            "node": "Send Mismatch Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

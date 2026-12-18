@@ -1,76 +1,85 @@
-# Payment Pre-Expiry Reconciliation Guard (Lite)
+# Payment Pre-Expiry Reconciliation Guard (n8n)
 
-Payment Pre-Expiry Reconciliation Guard (Lite) prevents automated expiry jobs from cancelling legitimate, paid orders when payment provider webhooks fail to arrive. It actively verifies transaction states with the payment gateway before issuing cancellation or expiration actions.
+Prevents automated expiry jobs from cancelling legitimate, paid orders when payment provider webhooks fail or arrive late. Actively verifies transaction status with the payment gateway, validates exact integer cents and currency, and never cancels orders on `429`, `5xx`, or network timeouts.
+
+## Two Free Editions Included
+
+| Edition | File | Best For | Architecture |
+| --- | --- | --- | --- |
+| **End-to-End Edition (Recommended)** | `workflow_creator_e2e.json` | Direct production use and n8n Creator Hub | Whole task on one canvas: 15-min `Schedule Trigger` + 1-click `Manual Demo`, native `n8n Data Tables` (`pending_orders`), visual `If` pre-checks, 1 `Code` node (5%), `Slack` & `Gmail` alerts (`continueRegularOutput`). |
+| **Composable Sub-Workflow (Lite)** | `workflow_lite.json` | Calling from an existing expiry workflow via `Execute Workflow` | Stateless sub-workflow (`Execute Workflow Trigger`) returning a standardized JSON decision envelope (`RESCUE_PAID`, `SAFE_TO_EXPIRE`, `ALERT_MISMATCH`, `HOLD_UNCONFIRMED`, `SKIP_COOLDOWN_LOCK`, `ALREADY_PAID_SKIP`). |
 
 ## Problem
 
-Automated e-commerce cleanup scripts frequently sweep through pending orders and cancel them based strictly on time elapsed. When a payment provider webhook is dropped, delayed, or lost due to network partitions, these cleanup jobs mistakenly cancel orders that customers have already paid for, directly causing revenue loss, inventory mismatch, and customer friction.
+Automated e-commerce cleanup jobs routinely sweep pending orders and cancel them based strictly on elapsed time. When a payment webhook is dropped, delayed, or lost due to network partitions, these jobs cancel orders that customers already paid for—causing revenue loss, inventory mismatches, and customer support friction.
 
-## Architecture
+## End-to-End Architecture (`workflow_creator_e2e.json`)
 
 ```mermaid
 flowchart LR
-    A["Receive Order Expiry Check"]
-    B["Config (Edit Fields)"]
-    C["Run Pre-Checks & Build Key"]
-    D["Should Query Gateway?"]
-    E["Format Pre-Check Output"]
-    F["Query Payment Gateway"]
-    G["Normalize Network Error"]
-    H["Evaluate Reconciliation"]
-    I["Route Decision"]
-    J["Format Final Decision"]
-
-    A --> B
-    B --> C
-    C --> D
-    D -->|True| F
-    D -->|False| E
-    F -->|Response| H
-    F -->|Error| G
-    G --> H
-    H --> I
-    I --> J
+    S["Every 15 Min (Schedule Trigger)"] --> F["Fetch Expiring Orders (Data Table)"]
+    M["Run Demo Check (Manual Trigger)"] --> T["Ensure pending_orders Table (Data Table)"]
+    T --> D["Load Demo Order Fixture (Edit Fields)"]
+    F --> C["Config & Defaults (Edit Fields)"]
+    D --> C
+    C --> P["Is Order Already Finalized? (If)"]
+    P -->|True| SP["Skip Finalized Order (NoOp)"]
+    P -->|False| CD["Is Cooldown Active? (If)"]
+    CD -->|True| SC["Skip Cooldown Lock (NoOp)"]
+    CD -->|False| Q["Query Payment Gateway (HTTP Request)"]
+    Q -->|Response| E["Evaluate Payment Integrity (Code)"]
+    Q -->|Error| N["Normalize Network Timeout (Edit Fields)"]
+    N --> E
+    E --> SW["Route Reconciliation Decision (Switch)"]
+    SW -->|RESCUE_PAID| DT1["Mark Order PAID_RESCUED (Data Table)"] --> SL["Notify Rescued Payment (Slack)"]
+    SW -->|SAFE_TO_EXPIRE| DT2["Mark Order EXPIRED (Data Table)"]
+    SW -->|ALERT_MISMATCH| DT3["Flag Amount/Currency Mismatch (Data Table)"] --> GM["Send Mismatch Alert (Gmail)"]
+    SW -->|HOLD_UNCONFIRMED| DT4["Save Hold & Cooldown Timestamp (Data Table)"]
 ```
 
 ## Quick Start
 
-### 1-Click Self-Contained Testing in n8n
-Import `workflow_lite.json` into your n8n instance, save it, and click **Test workflow**. Out of the box, `Config (Edit Fields)` points to a public `postman-echo.com` URL and requires zero `$env` variables or local scripts—returning `RESCUE_PAID` (`statusCode: 200`, `provider_amount_cents: 15000`, `safe_to_expire: false`, `should_credit: true`) on the first click. In production, attach a native n8n credential (Header Auth or Bearer Auth) directly on `Query Payment Gateway` or pass `auth_header` from your parent workflow.
+### 1. 1-Click Self-Contained Demo (Zero Setup)
+1. Import `workflow_creator_e2e.json` into n8n (v2.20+ with native Data Tables) and save it.
+2. Click **Test workflow** on `Run Demo Check (Manual Trigger)`.
+3. The workflow automatically creates the `pending_orders` Data Table (`createIfNotExists: true`), queries the built-in public `postman-echo.com` demo URL, validates exact integer cents (`15000 == 15000`), upserts `ORD-DEMO-001` as `PAID_RESCUED`, and finishes cleanly even before you attach Slack or Gmail credentials (`continueRegularOutput`).
+4. Zero `$env` variables are used. In production, attach native n8n credentials (Header Auth / Bearer Auth, Slack, Gmail) directly on the corresponding nodes and update `Config & Defaults`.
 
-### Local Harness Instructions (8 Scenarios)
-Start the zero-dependency local mock payment gateway server to test all 8 deterministic scenarios:
+### 2. Local 8-Scenario Test Harness (End-to-End & Lite)
+Start the zero-dependency local mock payment gateway server (Python stdlib, `127.0.0.1:8788`):
 ```bash
 python mock_payment_gateway.py
 ```
-The server binds to `127.0.0.1:8788`. Import `test_caller.json` (already pre-configured for `http://127.0.0.1:8788`), open `Call Pre-Expiry Guard` to select `Payment Pre-Expiry Reconciliation Guard (Lite)`, and click **Test workflow** to run all 8 cases.
+- **To test `workflow_creator_e2e.json`:** Import and run `seed_test_orders.json` once to upsert `ORD-101`..`ORD-108` into `pending_orders`, then execute the `Fetch Expiring Orders` branch in `workflow_creator_e2e.json`.
+- **To test `workflow_lite.json`:** Import `workflow_lite.json` and `test_caller.json`, select `Payment Pre-Expiry Reconciliation Guard (Lite)` in `Call Pre-Expiry Guard`, and run all 8 scenarios.
 
 > For advanced HTTP retries with exponential backoff and `Retry-After` handling, you can optionally chain [n8n-smart-http-wrapper](https://github.com/Nicklas072/n8n-smart-http-wrapper) in front of your gateway calls.
 
-## Verified Tests
+## Verified Tests (8/8 Passed Locally in n8n)
 
-| Scenario | Endpoint | Expected Decision | Gateway Hit | Verified Outcome |
+| Scenario | Order ID | Endpoint | Gateway Hit | Verified Outcome |
 | --- | --- | --- | --- | --- |
-| 1_rescue_paid | GET /status/paid-exact | RESCUE_PAID | True | 200 OK, exact order_id/invoice_id/amount_cents/currency match -> safe_to_expire=false, should_credit=true |
-| 2_safe_to_expire | GET /status/unpaid | SAFE_TO_EXPIRE | True | 200 OK, status=expired with matching order reference -> safe_to_expire=true, should_credit=false |
-| 3_mismatch_amount | GET /status/mismatch-amount | ALERT_MISMATCH | True | 200 OK, paid amount 15000 cents != expected 20000 cents -> safe_to_expire=false, should_credit=false, requires_manual_review=true |
-| 4_mismatch_currency | GET /status/mismatch-currency | ALERT_MISMATCH | True | 200 OK, paid currency EUR != expected USD -> safe_to_expire=false, should_credit=false, requires_manual_review=true |
-| 5_gateway_503 | GET /status/gateway-503 | HOLD_UNCONFIRMED | True | 503 Service Unavailable with Retry-After: 45 -> retry_after_seconds=45, safe_to_expire=false (never cancels) |
-| 6_network_timeout | GET /status/timeout | HOLD_UNCONFIRMED | True | 1500ms client timeout captured via continueErrorOutput -> statusCode=0, safe_to_expire=false (never cancels) |
-| 7_cooldown_active | None (pre-check blocked) | SKIP_COOLDOWN_LOCK | False | 0 HTTP hits; last_checked_at 10 min ago inside 30 min cooldown -> safe_to_expire=false |
-| 8_idempotent_already_paid | None (pre-check blocked) | ALREADY_PAID_SKIP | False | 0 HTTP hits; already_marked_paid=true -> safe_to_expire=false, should_credit=false |
+| 1_rescue_paid | `ORD-101` | `GET /status/paid-exact` | Yes | 200 OK, exact order/invoice/cents/currency match -> `PAID_RESCUED` + Slack path |
+| 2_safe_to_expire | `ORD-102` | `GET /status/unpaid` | Yes | 200 OK, `status=expired` with matching reference -> `EXPIRED` |
+| 3_mismatch_amount | `ORD-103` | `GET /status/mismatch-amount` | Yes | 200 OK, `15000 != 20000` cents -> `ALERT_MISMATCH` + Gmail path |
+| 4_mismatch_currency | `ORD-104` | `GET /status/mismatch-currency` | Yes | 200 OK, `EUR != USD` -> `ALERT_MISMATCH` + Gmail path |
+| 5_gateway_503 | `ORD-105` | `GET /status/gateway-503` | Yes | 503 with `Retry-After: 45` -> `HOLD_UNCONFIRMED` (`retry_after_seconds=45`, never cancels) |
+| 6_network_timeout | `ORD-106` | `GET /status/timeout` | Yes | Timeout captured via `continueErrorOutput` -> `HOLD_UNCONFIRMED` (`statusCode=0`, never cancels) |
+| 7_cooldown_active | `ORD-107` | None (pre-check) | No (0 hits) | Checked 5 min ago inside 30 min cooldown -> `Skip Cooldown Lock` |
+| 8_idempotent_already_paid | `ORD-108` | None (pre-check) | No (0 hits) | Already marked `PAID` locally (`PAID`/`PAID_RESCUED`/`EXPIRED`/`ALERT_MISMATCH`) -> `Skip Finalized Order` |
 
 ## Lite (Free) vs. Pro Production Kit
 
 | Feature | Lite (Free) | Pro Production Kit |
 | --- | --- | --- |
-| Pre-expiry gateway reconciliation logic | Included | Included |
-| Amount (integer cents) & currency validation | Included | Included |
-| Network error and timeout safe hold (`HOLD_UNCONFIRMED`) | Included | Included |
+| End-to-End reconciliation guard with n8n Data Tables | Included | Included |
+| Composable sub-workflow (`workflow_lite.json`) | Included | Included |
+| Strict integer-cent & currency validation | Included | Included |
+| Network timeout / 429 / 5xx safe hold (`HOLD_UNCONFIRMED`) | Included | Included |
 | Cooldown lock & deterministic `reconciliation_key` | Included | Included |
-| Automated Postgres / Supabase order state persistence | Not included | Pro (in development) |
-| Slack / Telegram operational alerting webhooks | Not included | Pro (in development) |
-| Chained retry wrapper & dead-letter audit queue | Not included | Pro (in development) |
+| Transactional PostgreSQL / Supabase persistence with row locks | Not included | Pro (in development) |
+| Multi-gateway adapters (Stripe, MercadoPago, PayPal) | Not included | Pro (in development) |
+| Dead-letter queue, audit log & dead-man's switch monitoring | Not included | Pro (in development) |
 
 *Pro Production Kit: in development (watch this repo for release updates).*
 

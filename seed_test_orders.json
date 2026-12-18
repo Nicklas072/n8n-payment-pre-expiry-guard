@@ -1,0 +1,211 @@
+{
+  "name": "Seed 8 Test Orders — Payment Pre-Expiry Reconciliation Guard (E2E)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Local E2E Seeder (8 Scenarios)\n\n### How it works\nCreates the `pending_orders` Data Table (if not exists) and upserts 8 deterministic test orders pointing to `http://127.0.0.1:8788/status/...` (`tests/mock_payment_gateway.py`): paid-exact, unpaid, mismatch-amount, mismatch-currency, gateway-503, timeout, cooldown-active (5 min ago), and already-paid.\n\n### Setup\n1. Start `python tests/mock_payment_gateway.py` in `agent-factory/`.\n2. Run this workflow once to populate `pending_orders`.\n3. Open `workflow_creator_e2e.json` and run the `Fetch Expiring Orders` branch (`Every 15 Min (Schedule Trigger)`) to verify all 8 rows end-to-end.",
+        "height": 340,
+        "width": 420,
+        "color": 1
+      },
+      "id": "seed-sticky",
+      "name": "Sticky Note — Seeder Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -280,
+        -100
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "seed-manual-trigger",
+      "name": "Seed 8 Test Orders (Manual Trigger)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "pending_orders",
+        "columns": {
+          "column": [
+            {
+              "name": "order_id",
+              "type": "string"
+            },
+            {
+              "name": "invoice_id",
+              "type": "string"
+            },
+            {
+              "name": "expected_amount",
+              "type": "number"
+            },
+            {
+              "name": "expected_currency",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "last_checked_at",
+              "type": "string"
+            },
+            {
+              "name": "provider_status_url",
+              "type": "string"
+            },
+            {
+              "name": "reconciliation_key",
+              "type": "string"
+            },
+            {
+              "name": "retry_after_seconds",
+              "type": "number"
+            },
+            {
+              "name": "decision_reason",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "seed-ensure-table",
+      "name": "Ensure Test Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = 'http://127.0.0.1:8788';\nconst fiveMinutesAgoIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();\n\nreturn [\n  {\n    json: {\n      order_id: 'ORD-101',\n      invoice_id: 'INV-101',\n      expected_amount: 150,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/paid-exact`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 1_paid_exact',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-102',\n      invoice_id: 'INV-102',\n      expected_amount: 89.5,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/unpaid`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 2_unpaid',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-103',\n      invoice_id: 'INV-103',\n      expected_amount: 200,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/mismatch-amount`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 3_mismatch_amount',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-104',\n      invoice_id: 'INV-104',\n      expected_amount: 150,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/mismatch-currency`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 4_mismatch_currency',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-105',\n      invoice_id: 'INV-105',\n      expected_amount: 150,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/gateway-503`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 5_gateway_503',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-106',\n      invoice_id: 'INV-106',\n      expected_amount: 150,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/timeout`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 6_timeout',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-107',\n      invoice_id: 'INV-107',\n      expected_amount: 150,\n      expected_currency: 'USD',\n      status: 'pending_expiry',\n      last_checked_at: fiveMinutesAgoIso,\n      provider_status_url: `${base}/status/paid-exact`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 7_cooldown_active',\n    },\n  },\n  {\n    json: {\n      order_id: 'ORD-108',\n      invoice_id: 'INV-108',\n      expected_amount: 150,\n      expected_currency: 'USD',\n      status: 'PAID',\n      last_checked_at: '',\n      provider_status_url: `${base}/status/paid-exact`,\n      reconciliation_key: '',\n      retry_after_seconds: 0,\n      decision_reason: 'seeded: 8_already_paid',\n    },\n  },\n];"
+      },
+      "id": "seed-build-scenarios",
+      "name": "Build 8 Test Scenarios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "pending_orders"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "order_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.order_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "expected_amount": "={{ $json.expected_amount }}",
+            "expected_currency": "={{ $json.expected_currency }}",
+            "status": "={{ $json.status }}",
+            "last_checked_at": "={{ $json.last_checked_at }}",
+            "provider_status_url": "={{ $json.provider_status_url }}",
+            "reconciliation_key": "={{ $json.reconciliation_key }}",
+            "retry_after_seconds": "={{ $json.retry_after_seconds }}",
+            "decision_reason": "={{ $json.decision_reason }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            { "id": "order_id", "displayName": "order_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "invoice_id", "displayName": "invoice_id", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "expected_amount", "displayName": "expected_amount", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "expected_currency", "displayName": "expected_currency", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "status", "displayName": "status", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "last_checked_at", "displayName": "last_checked_at", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "provider_status_url", "displayName": "provider_status_url", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "reconciliation_key", "displayName": "reconciliation_key", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false },
+            { "id": "retry_after_seconds", "displayName": "retry_after_seconds", "required": false, "defaultMatch": false, "display": true, "type": "number", "readOnly": false, "removed": false },
+            { "id": "decision_reason", "displayName": "decision_reason", "required": false, "defaultMatch": false, "display": true, "type": "string", "readOnly": false, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "seed-upsert-orders",
+      "name": "Upsert 8 Test Orders",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Seed 8 Test Orders (Manual Trigger)": {
+      "main": [
+        [
+          {
+            "node": "Ensure Test Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure Test Table": {
+      "main": [
+        [
+          {
+            "node": "Build 8 Test Scenarios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build 8 Test Scenarios": {
+      "main": [
+        [
+          {
+            "node": "Upsert 8 Test Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
