@@ -1,0 +1,569 @@
+{
+  "name": "Payment Pre-Expiry Reconciliation Guard (Lite)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Payment Pre-Expiry Reconciliation Guard (Lite)\n\n### How it works\nThis reusable sub-workflow protects pending orders from accidental cancellation when payment webhooks fail or arrive late. Before your expiry job cancels an order, it runs deterministic pre-checks (idempotency skip if already paid and a 30-minute cooldown lock to prevent gateway hammering) and computes a deterministic reconciliation_key. If verification is needed, it queries the payment gateway with native Retry On Fail disabled, Full Response enabled, and Continue Error Output active. It validates exact order_id, invoice_id, currency, and amount in integer cents. Paid matches return RESCUE_PAID; confirmed unpaid orders return SAFE_TO_EXPIRE; discrepancies return ALERT_MISMATCH; and any 429, 5xx, timeout, or ambiguous state returns HOLD_UNCONFIRMED without ever cancelling the order.\n\n### Setup\n1. Import this workflow into n8n and save it.\n2. Open Config (Edit Fields) to review defaults. Out of the box it points to postman-echo.com so you can test it in one click without a local server.\n3. In production, assign a native n8n credential (Header Auth or Bearer Auth) on Query Payment Gateway, or pass auth_header from the parent workflow. Never hardcode secrets.\n4. Invoke this sub-workflow from your expiry cron using Execute Workflow.\n\n### Customization\nConnect downstream actions to the four outputs of Route Decision (RESCUE_PAID, SAFE_TO_EXPIRE, ALERT_MISMATCH, HOLD_UNCONFIRMED). For advanced HTTP retries with exponential backoff, chain our Smart HTTP Request Wrapper. The Pro Kit adds PostgreSQL/Data Table persistence and Slack/Telegram alerts.",
+        "height": 580,
+        "width": 440,
+        "color": 1
+      },
+      "id": "sticky-main-yellow",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -380,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 1. Config & Pre-checks\nCentralizes editable defaults, computes deterministic reconciliation_key, and skips gateway calls if already paid or inside the cooldown window.",
+        "height": 340,
+        "width": 780,
+        "color": 7
+      },
+      "id": "sticky-block-config",
+      "name": "Sticky Note — Config & Pre-checks",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 2. Gateway Query\nNative Retry On Fail is OFF. Full Response captures status and Retry-After; Continue Error Output normalizes timeouts to statusCode 0.",
+        "height": 360,
+        "width": 480,
+        "color": 7
+      },
+      "id": "sticky-block-gateway",
+      "name": "Sticky Note — Gateway Query",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 3. Integrity & Decision Routing\nCompares order_id, invoice_id, currency, and integer cents. Routes into RESCUE_PAID, SAFE_TO_EXPIRE, ALERT_MISMATCH, or HOLD_UNCONFIRMED.",
+        "height": 360,
+        "width": 520,
+        "color": 7
+      },
+      "id": "sticky-block-decision",
+      "name": "Sticky Note — Integrity & Decision",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 4. Pre-Check Output Contract\nReturns SKIP_COOLDOWN_LOCK or ALREADY_PAID_SKIP with safe_to_expire=false without hitting the payment gateway.",
+        "height": 240,
+        "width": 320,
+        "color": 7
+      },
+      "id": "sticky-block-precheck-out",
+      "name": "Sticky Note — Pre-Check Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        920,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "node-trigger",
+      "name": "Receive Order Expiry Check",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        140,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-order-id",
+              "name": "order_id",
+              "value": "={{ $json.order_id || 'ORD-DEMO-001' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-invoice-id",
+              "name": "invoice_id",
+              "value": "={{ $json.invoice_id || 'INV-DEMO-001' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-expected-amount",
+              "name": "expected_amount",
+              "value": "={{ $json.expected_amount !== undefined && $json.expected_amount !== '' ? Number($json.expected_amount) : 150 }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-expected-currency",
+              "name": "expected_currency",
+              "value": "={{ String($json.expected_currency || 'USD').trim().toUpperCase() }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-cooldown-minutes",
+              "name": "cooldown_minutes",
+              "value": "={{ $json.cooldown_minutes !== undefined && $json.cooldown_minutes !== '' ? Number($json.cooldown_minutes) : 30 }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-last-checked-at",
+              "name": "last_checked_at",
+              "value": "={{ String($json.last_checked_at || '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-already-paid",
+              "name": "already_marked_paid",
+              "value": "={{ Boolean($json.already_marked_paid ?? false) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-timeout-ms",
+              "name": "request_timeout_ms",
+              "value": "={{ $json.request_timeout_ms !== undefined && $json.request_timeout_ms !== '' ? Number($json.request_timeout_ms) : 5000 }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-provider-url",
+              "name": "provider_status_url",
+              "value": "={{ String($json.provider_status_url || 'https://postman-echo.com/get?status=paid&order_id=ORD-DEMO-001&invoice_id=INV-DEMO-001&amount=150&currency=USD').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-auth-header",
+              "name": "auth_header",
+              "value": "={{ String($json.auth_header || '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-scenario",
+              "name": "scenario",
+              "value": "={{ String($json.scenario || '').trim() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-config",
+      "name": "Config (Edit Fields)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        340,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const orderId = String($json.order_id || '').trim();\nconst invoiceId = String($json.invoice_id || '').trim();\nconst expectedAmountNum = Number($json.expected_amount);\nconst expectedAmountValid = Number.isFinite(expectedAmountNum) && expectedAmountNum >= 0;\nconst expectedAmountCents = expectedAmountValid ? Math.round(expectedAmountNum * 100) : null;\nconst expectedCurrency = String($json.expected_currency || 'USD').trim().toUpperCase();\nconst cooldownRaw = Number($json.cooldown_minutes);\nconst cooldownMinutes = Number.isFinite(cooldownRaw) && cooldownRaw >= 0 ? cooldownRaw : 30;\nconst lastCheckedAt = String($json.last_checked_at || '').trim();\nconst alreadyMarkedPaid = Boolean($json.already_marked_paid ?? false);\nconst timeoutRaw = Number($json.request_timeout_ms);\nconst requestTimeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : 5000;\nconst providerStatusUrl = String($json.provider_status_url || '').trim();\nconst authHeader = String($json.auth_header || '').trim();\nconst scenario = String($json.scenario || '').trim();\n\nconst reconciliationKey = `recon:${orderId}:${invoiceId}:${expectedAmountCents ?? 'invalid'}:${expectedCurrency}`;\n\nconst requestHeaders = {\n  Accept: 'application/json',\n  'X-Reconciliation-Key': reconciliationKey,\n};\nif (authHeader) {\n  requestHeaders.Authorization = authHeader;\n}\n\nlet shouldQueryGateway = true;\nlet precheckDecision = null;\nlet precheckReason = null;\nlet cooldownRemainingMinutes = 0;\n\nif (alreadyMarkedPaid) {\n  shouldQueryGateway = false;\n  precheckDecision = 'ALREADY_PAID_SKIP';\n  precheckReason = 'Order is already marked paid locally; skipping gateway query to prevent duplicate crediting.';\n} else if (lastCheckedAt) {\n  const parsedTs = Date.parse(lastCheckedAt);\n  if (!Number.isNaN(parsedTs)) {\n    const elapsedMinutes = (Date.now() - parsedTs) / 60000;\n    if (elapsedMinutes >= 0 && elapsedMinutes < cooldownMinutes) {\n      shouldQueryGateway = false;\n      precheckDecision = 'SKIP_COOLDOWN_LOCK';\n      cooldownRemainingMinutes = Number((cooldownMinutes - elapsedMinutes).toFixed(2));\n      precheckReason = `Order was checked ${elapsedMinutes.toFixed(1)} min ago (cooldown: ${cooldownMinutes} min); skipping repeated gateway call.`;\n    }\n  }\n}\n\nreturn {\n  json: {\n    scenario,\n    order_id: orderId,\n    invoice_id: invoiceId,\n    expected_amount: expectedAmountValid ? expectedAmountNum : null,\n    expected_amount_cents: expectedAmountCents,\n    expected_currency: expectedCurrency,\n    cooldown_minutes: cooldownMinutes,\n    last_checked_at: lastCheckedAt,\n    already_marked_paid: alreadyMarkedPaid,\n    request_timeout_ms: requestTimeoutMs,\n    provider_status_url: providerStatusUrl,\n    request_headers: requestHeaders,\n    reconciliation_key: reconciliationKey,\n    should_query_gateway: shouldQueryGateway,\n    precheck_decision: precheckDecision,\n    precheck_reason: precheckReason,\n    cooldown_remaining_minutes: cooldownRemainingMinutes,\n  },\n};"
+      },
+      "id": "node-prechecks",
+      "name": "Run Pre-Checks & Build Key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        540,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-should-query",
+              "leftValue": "={{ $json.should_query_gateway }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-query",
+      "name": "Should Query Gateway?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        740,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: {\n    scenario: $json.scenario || null,\n    decision: $json.precheck_decision || 'SKIP_COOLDOWN_LOCK',\n    safe_to_expire: false,\n    should_credit: false,\n    requires_manual_review: false,\n    gateway_queried: false,\n    order_id: $json.order_id,\n    invoice_id: $json.invoice_id,\n    reconciliation_key: $json.reconciliation_key,\n    statusCode: null,\n    retry_after_seconds: null,\n    cooldown_remaining_minutes: $json.cooldown_remaining_minutes ?? 0,\n    mismatches: [],\n    reason: $json.precheck_reason || 'Skipped by deterministic pre-check.',\n    checked_at: new Date().toISOString(),\n  },\n};"
+      },
+      "id": "node-precheck-output",
+      "name": "Format Pre-Check Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.provider_status_url }}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify($json.request_headers || {}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": "={{ $json.request_timeout_ms }}"
+        }
+      },
+      "id": "node-http-gateway",
+      "name": "Query Payment Gateway",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        40
+      ],
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const errMsg = $json.error?.message || $json.message || 'Network or timeout error while querying payment gateway';\nreturn {\n  json: {\n    statusCode: 0,\n    headers: {},\n    body: null,\n    network_error: true,\n    error_message: errMsg,\n  },\n};"
+      },
+      "id": "node-normalize-err",
+      "name": "Normalize Network Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const resp = $json;\nlet state;\ntry { state = $('Run Pre-Checks & Build Key').item?.json; } catch (_) {}\nif (!state) state = $('Run Pre-Checks & Build Key').last().json;\n\nconst statusCode = Number(resp.statusCode ?? 0);\nconst respHeaders = (resp.headers && typeof resp.headers === 'object') ? resp.headers : {};\nconst isNetworkError = Boolean(resp.network_error) || statusCode === 0;\n\nfunction parseRetryAfterSeconds(headersObj) {\n  const key = Object.keys(headersObj).find((k) => k.toLowerCase() === 'retry-after');\n  if (!key) return null;\n  const raw = String(headersObj[key] || '').trim();\n  if (!raw) return null;\n  const asSeconds = Number(raw);\n  if (Number.isFinite(asSeconds) && asSeconds >= 0) {\n    return Math.round(asSeconds);\n  }\n  const asDate = Date.parse(raw);\n  if (!Number.isNaN(asDate)) {\n    return Math.max(0, Math.ceil((asDate - Date.now()) / 1000));\n  }\n  return null;\n}\n\nfunction unwrapPayload(rawBody) {\n  let parsed = rawBody;\n  if (typeof rawBody === 'string') {\n    try {\n      parsed = JSON.parse(rawBody);\n    } catch (_) {\n      return {};\n    }\n  }\n  if (!parsed || typeof parsed !== 'object') return {};\n  if (\n    parsed.args &&\n    typeof parsed.args === 'object' &&\n    (parsed.args.status !== undefined || parsed.args.order_id !== undefined || parsed.args.invoice_id !== undefined)\n  ) {\n    return parsed.args;\n  }\n  if (parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)) {\n    return parsed.data;\n  }\n  return parsed;\n}\n\nconst retryAfterSeconds = parseRetryAfterSeconds(respHeaders);\nconst payload = unwrapPayload(resp.body);\n\nconst providerStatus = String(payload.status || payload.payment_status || '').trim().toLowerCase();\nconst providerOrderId = String(payload.order_id ?? payload.metadata?.order_id ?? '').trim();\nconst providerInvoiceId = String(payload.invoice_id ?? payload.invoice ?? '').trim();\nconst providerAmountRaw = (payload.amount !== undefined && payload.amount !== null && payload.amount !== '')\n  ? Number(payload.amount)\n  : NaN;\nconst providerAmountValid = Number.isFinite(providerAmountRaw);\nconst providerAmountCents = providerAmountValid ? Math.round(providerAmountRaw * 100) : null;\nconst providerCurrency = String(payload.currency || '').trim().toUpperCase();\n\nconst PAID_STATUSES = ['paid', 'succeeded', 'captured', 'settled'];\nconst UNPAID_STATUSES = ['unpaid', 'expired', 'canceled', 'cancelled', 'failed', 'open', 'not_found'];\n\nlet decision = 'HOLD_UNCONFIRMED';\nlet safeToExpire = false;\nlet shouldCredit = false;\nlet requiresManualReview = true;\nlet reason = '';\nconst mismatches = [];\n\nif (isNetworkError || statusCode === 0) {\n  decision = 'HOLD_UNCONFIRMED';\n  reason = resp.error_message || 'Gateway timeout or network error; holding order without cancellation.';\n} else if (statusCode === 429 || statusCode >= 500 || statusCode === 401 || statusCode === 403 || statusCode === 408) {\n  decision = 'HOLD_UNCONFIRMED';\n  reason = `Gateway returned HTTP ${statusCode}; holding order without cancellation.`;\n} else if (statusCode === 404) {\n  const errText = String(payload.error || payload.code || '').toLowerCase();\n  if (providerStatus === 'not_found' || errText.includes('not_found') || errText.includes('not found')) {\n    decision = 'SAFE_TO_EXPIRE';\n    safeToExpire = true;\n    shouldCredit = false;\n    requiresManualReview = false;\n    reason = 'Gateway explicitly confirmed HTTP 404 not_found; order is safe to expire.';\n  } else {\n    decision = 'HOLD_UNCONFIRMED';\n    reason = 'Gateway returned ambiguous HTTP 404 without explicit not_found confirmation; holding order.';\n  }\n} else if (statusCode >= 200 && statusCode < 300) {\n  const orderMatch = !state.order_id || (providerOrderId !== '' && providerOrderId === state.order_id);\n  const invoiceMatch = !state.invoice_id || (providerInvoiceId !== '' && providerInvoiceId === state.invoice_id);\n  const amountMatch = state.expected_amount_cents !== null && providerAmountCents !== null && providerAmountCents === state.expected_amount_cents;\n  const currencyMatch = state.expected_currency !== '' && providerCurrency !== '' && providerCurrency === state.expected_currency;\n\n  if (!orderMatch) {\n    mismatches.push(`order_id: expected=${state.order_id}, got=${providerOrderId || 'missing'}`);\n  }\n  if (!invoiceMatch) {\n    mismatches.push(`invoice_id: expected=${state.invoice_id}, got=${providerInvoiceId || 'missing'}`);\n  }\n  if (!amountMatch) {\n    mismatches.push(`amount_cents: expected=${state.expected_amount_cents}, got=${providerAmountCents ?? 'invalid'}`);\n  }\n  if (!currencyMatch) {\n    mismatches.push(`currency: expected=${state.expected_currency}, got=${providerCurrency || 'missing'}`);\n  }\n\n  if (PAID_STATUSES.includes(providerStatus)) {\n    if (mismatches.length === 0) {\n      decision = 'RESCUE_PAID';\n      safeToExpire = false;\n      shouldCredit = true;\n      requiresManualReview = false;\n      reason = `Gateway confirmed '${providerStatus}' with exact order/invoice/amount/currency match.`;\n    } else {\n      decision = 'ALERT_MISMATCH';\n      safeToExpire = false;\n      shouldCredit = false;\n      requiresManualReview = true;\n      reason = `Gateway reported '${providerStatus}' but strict integrity validation failed: ${mismatches.join('; ')}`;\n    }\n  } else if (UNPAID_STATUSES.includes(providerStatus)) {\n    if (orderMatch && invoiceMatch) {\n      decision = 'SAFE_TO_EXPIRE';\n      safeToExpire = true;\n      shouldCredit = false;\n      requiresManualReview = false;\n      reason = `Gateway confirmed '${providerStatus}' for matching order reference; safe to expire.`;\n    } else {\n      decision = 'ALERT_MISMATCH';\n      safeToExpire = false;\n      shouldCredit = false;\n      requiresManualReview = true;\n      reason = `Gateway reported '${providerStatus}' but order/invoice reference did not match; blocking expiry.`;\n    }\n  } else {\n    decision = 'HOLD_UNCONFIRMED';\n    safeToExpire = false;\n    shouldCredit = false;\n    requiresManualReview = true;\n    reason = `Gateway returned ambiguous or pending status '${providerStatus || 'empty'}'; holding order without cancellation.`;\n  }\n} else {\n  decision = 'HOLD_UNCONFIRMED';\n  reason = `Unexpected HTTP ${statusCode} from payment gateway; holding order for safety.`;\n}\n\nreturn {\n  json: {\n    scenario: state.scenario || null,\n    decision,\n    safe_to_expire: safeToExpire,\n    should_credit: shouldCredit,\n    requires_manual_review: requiresManualReview,\n    gateway_queried: true,\n    order_id: state.order_id,\n    invoice_id: state.invoice_id,\n    reconciliation_key: state.reconciliation_key,\n    statusCode,\n    retry_after_seconds: retryAfterSeconds,\n    provider_status: providerStatus || null,\n    provider_amount_cents: providerAmountCents,\n    expected_amount_cents: state.expected_amount_cents,\n    provider_currency: providerCurrency || null,\n    expected_currency: state.expected_currency,\n    mismatches,\n    reason,\n    checked_at: new Date().toISOString(),\n  },\n};"
+      },
+      "id": "node-evaluate",
+      "name": "Evaluate Reconciliation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1480,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-rescue-paid",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "RESCUE_PAID",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "RESCUE_PAID"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-safe-expire",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "SAFE_TO_EXPIRE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SAFE_TO_EXPIRE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-alert-mismatch",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "ALERT_MISMATCH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ALERT_MISMATCH"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-hold-unconfirmed",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "HOLD_UNCONFIRMED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "HOLD_UNCONFIRMED"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "node-route-decision",
+      "name": "Route Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1720,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json };"
+      },
+      "id": "node-final-decision",
+      "name": "Format Final Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Receive Order Expiry Check": {
+      "main": [
+        [
+          {
+            "node": "Config (Edit Fields)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config (Edit Fields)": {
+      "main": [
+        [
+          {
+            "node": "Run Pre-Checks & Build Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Pre-Checks & Build Key": {
+      "main": [
+        [
+          {
+            "node": "Should Query Gateway?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Query Gateway?": {
+      "main": [
+        [
+          {
+            "node": "Query Payment Gateway",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Pre-Check Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Payment Gateway": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Reconciliation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Network Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Network Error": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Reconciliation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Reconciliation": {
+      "main": [
+        [
+          {
+            "node": "Route Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Decision": {
+      "main": [
+        [
+          {
+            "node": "Format Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

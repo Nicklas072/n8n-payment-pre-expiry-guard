@@ -1,0 +1,142 @@
+{
+  "name": "Test Caller — Payment Pre-Expiry Reconciliation Guard (Lite)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Local Test Runner (8 Scenarios)\n\n### How it works\nRuns 8 deterministic scenarios against `tests/mock_payment_gateway.py` (port 8788) through `Payment Pre-Expiry Reconciliation Guard (Lite)`: RESCUE_PAID, SAFE_TO_EXPIRE, ALERT_MISMATCH (amount & currency), HOLD_UNCONFIRMED (503 Retry-After & timeout), SKIP_COOLDOWN_LOCK, and ALREADY_PAID_SKIP.\n\n### Setup\n1. Start `python tests/mock_payment_gateway.py` locally.\n2. Import `workflow_lite.json` first and save it.\n3. Open `Call Pre-Expiry Guard` and select `Payment Pre-Expiry Reconciliation Guard (Lite)`.\n4. Keep `http://127.0.0.1:8788` in `Test Config (Edit Fields)` (or `http://host.docker.internal:8788` if using Docker n8n).\n\n### Customization\nComment out individual items in `Build 8 Test Scenarios` to inspect a single decision branch at a time.",
+        "height": 380,
+        "width": 420,
+        "color": 1
+      },
+      "id": "caller-sticky",
+      "name": "Sticky Note — Test Runner",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -280,
+        -120
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "caller-manual",
+      "name": "Run 8 Reconciliation Test Scenarios",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "mock-base-url",
+              "name": "mock_base_url",
+              "value": "http://127.0.0.1:8788",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "caller-config",
+      "name": "Test Config (Edit Fields)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        420,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = String($json.mock_base_url || 'http://127.0.0.1:8788').replace(/\\/$/, '');\nconst tenMinutesAgoIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();\n\nreturn [\n  {\n    json: {\n      scenario: '1_rescue_paid',\n      order_id: 'ORD-101',\n      invoice_id: 'INV-101',\n      expected_amount: 150.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: false,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/paid-exact`,\n    },\n  },\n  {\n    json: {\n      scenario: '2_safe_to_expire',\n      order_id: 'ORD-102',\n      invoice_id: 'INV-102',\n      expected_amount: 89.5,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: false,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/unpaid`,\n    },\n  },\n  {\n    json: {\n      scenario: '3_mismatch_amount',\n      order_id: 'ORD-103',\n      invoice_id: 'INV-103',\n      expected_amount: 200.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: false,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/mismatch-amount`,\n    },\n  },\n  {\n    json: {\n      scenario: '4_mismatch_currency',\n      order_id: 'ORD-104',\n      invoice_id: 'INV-104',\n      expected_amount: 150.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: false,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/mismatch-currency`,\n    },\n  },\n  {\n    json: {\n      scenario: '5_gateway_503',\n      order_id: 'ORD-105',\n      invoice_id: 'INV-105',\n      expected_amount: 150.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: false,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/gateway-503`,\n    },\n  },\n  {\n    json: {\n      scenario: '6_network_timeout',\n      order_id: 'ORD-106',\n      invoice_id: 'INV-106',\n      expected_amount: 150.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: false,\n      request_timeout_ms: 1500,\n      provider_status_url: `${base}/status/timeout`,\n    },\n  },\n  {\n    json: {\n      scenario: '7_cooldown_active',\n      order_id: 'ORD-107',\n      invoice_id: 'INV-107',\n      expected_amount: 150.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: tenMinutesAgoIso,\n      already_marked_paid: false,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/paid-exact`,\n    },\n  },\n  {\n    json: {\n      scenario: '8_idempotent_already_paid',\n      order_id: 'ORD-108',\n      invoice_id: 'INV-108',\n      expected_amount: 150.0,\n      expected_currency: 'USD',\n      cooldown_minutes: 30,\n      last_checked_at: '',\n      already_marked_paid: true,\n      request_timeout_ms: 5000,\n      provider_status_url: `${base}/status/paid-exact`,\n    },\n  },\n];"
+      },
+      "id": "caller-scenarios",
+      "name": "Build 8 Test Scenarios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Payment Pre-Expiry Reconciliation Guard (Lite)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "caller-exec",
+      "name": "Call Pre-Expiry Guard",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Run 8 Reconciliation Test Scenarios": {
+      "main": [
+        [
+          {
+            "node": "Test Config (Edit Fields)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Config (Edit Fields)": {
+      "main": [
+        [
+          {
+            "node": "Build 8 Test Scenarios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build 8 Test Scenarios": {
+      "main": [
+        [
+          {
+            "node": "Call Pre-Expiry Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
