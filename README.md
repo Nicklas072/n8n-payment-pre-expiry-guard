@@ -68,20 +68,26 @@ python mock_payment_gateway.py
 | 7_cooldown_active | `ORD-107` | None (pre-check) | No (0 hits) | Checked 5 min ago inside 30 min cooldown -> `Skip Cooldown Lock` |
 | 8_idempotent_already_paid | `ORD-108` | None (pre-check) | No (0 hits) | Already marked `PAID` locally (`PAID`/`PAID_RESCUED`/`EXPIRED`/`ALERT_MISMATCH`) -> `Skip Finalized Order` |
 
-## Lite (Free) vs. Pro Production Kit
+## Upgrade to the Production Resilience & Revenue Protection Kit Pro (v1.0)
 
-| Feature | Lite (Free) | Pro Production Kit |
+Running reconciliation across concurrent workers or multiple payment gateways? The full production kit replaces Data Tables with transactional PostgreSQL persistence and adds end-to-end operational monitoring:
+
+**[Get the Kit Pro v1.0 on Gumroad](https://nicolette56.gumroad.com/l/n8n-resilience-revenue-kit-pro)** - **$29 USD launch price** (first 20 copies; regular $39 USD). Includes a Commercial & Agency License and free v1.1 updates.
+
+| Feature | Lite (Free / Open-Source) | Kit Pro v1.0 |
 | --- | --- | --- |
 | End-to-End reconciliation guard with n8n Data Tables | Included | Included |
 | Composable sub-workflow (`workflow_lite.json`) | Included | Included |
 | Strict integer-cent & currency validation | Included | Included |
 | Network timeout / 429 / 5xx safe hold (`HOLD_UNCONFIRMED`) | Included | Included |
 | Cooldown lock & deterministic `reconciliation_key` | Included | Included |
-| Transactional PostgreSQL / Supabase persistence with row locks | Not included | Pro (in development) |
-| Multi-gateway adapters (Stripe, MercadoPago, PayPal) | Not included | Pro (in development) |
-| Dead-letter queue, audit log & dead-man's switch monitoring | Not included | Pro (in development) |
-
-*Pro Production Kit: in development (watch this repo for release updates).*
+| PostgreSQL 14+ / Supabase with `FOR UPDATE SKIP LOCKED` and RLS | Not included | Included |
+| Multi-gateway reconciliation (Stripe / MercadoPago / Generic) with in-transit status & partial capture protection | Not included | Included |
+| Smart HTTP Wrapper with Postgres DLQ & terminal `[REDACTED]` sanitization | Not included | Included |
+| Centralized deduplicated Error Handler (Slack / Discord / Telegram) | Not included | Included |
+| Automated Monday Executive Digest (7-day KPIs + watchdog status) | Not included | Included |
+| External Dead-Man's Switch (24/7 Cloudflare Worker + Python Watchdog) | Not included | Included |
+| License | MIT | Commercial & Agency (includes free v1.1 updates) |
 
 ## License
 
